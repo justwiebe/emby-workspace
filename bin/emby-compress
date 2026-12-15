@@ -22,6 +22,6 @@ $FFMPEG -nostdin -v error -y -i "$f" -map 0 -c copy -c:v libx265 -preset slow -c
   -x265-params log-level=error:pools=16 "$t" || { rm -f "$t"; echo "FAIL: $f"; exit 1; }
 a=$($FFPROBE -v error -show_entries format=duration -of csv=p=0 "$f"); b=$($FFPROBE -v error -show_entries format=duration -of csv=p=0 "$t")
 awk -v a="$a" -v b="$b" "BEGIN{exit !((a-b)<1 && (b-a)<1)}" || { rm -f "$t"; echo "FAIL duration $a vs $b: $f"; exit 1; }
-chmod 644 "$t"; mv "$t" "$f"; echo "done: $f ($(du -h "$f" | cut -f1))"
+chmod 644 "$t"; chown "$(stat -c %u:%g "$(dirname "$f")")" "$t"; mv "$t" "$f"; echo "done: $f ($(du -h "$f" | cut -f1))"
 '"'"' _ "$1"' _ {}
 echo "ALL DONE: $*"
