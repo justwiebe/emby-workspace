@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Usage: bin/emby-push <movie|tv> "<folder in RIP_DIR>"
+# Uploads the folder over SMB, then on the server moves it into the library (merging into an
+# existing folder), deletes macOS junk and sets ownership/permissions Emby can read.
+set -euo pipefail
+source "$(dirname "$0")/_config.sh"
+kind=${1:?movie|tv}; name=${2:?folder name}
+case $kind in movie) lib=Movies;; tv) lib=TV;; *) echo "kind must be movie or tv" >&2; exit 1;; esac
+SRC="$RIP_DIR/$name"
+[[ -d $SRC ]] || { echo "No such folder: $SRC" >&2; exit 1; }
+[[ -d $SMB_MOUNT ]] || { echo "$SMB_MOUNT not mounted" >&2; exit 1; }
+
+mkdir -p "$SMB_MOUNT/emby-staging"
+echo "Uploading $name over SMB…"
+# --inplace: rsync's temp files fail on SMB mounts
+rsync -rt --inplace --progress --exclude '.DS_Store' --exclude '._*' "$SRC" "$SMB_MOUNT/emby-staging/"
+
+echo "Moving into $lib on ${SERVER}…"
+ssh "$SERVER" bash -s -- $(q "$SERVER_STAGING/$name" "$LIBRARY_HOST/$lib" "$name" "$EMBY_OWNER") <<'REMOTE'
+set -euo pipefail
+src=$1 lib=$2 name=$3 owner=$4 dest="$2/$3"
+find "$src" \( -name '._*' -o -name .DS_Store \) -delete
+if [[ -e $dest ]]; then
+  rsync -a --remove-source-files "$src/" "$dest/" && find "$src" -depth -type d -empty -delete
+else
+  mv "$src" "$dest"
+fi
+chown -R "$owner" "$dest"
+find "$dest" -type d -exec chmod 755 {} +
+find "$dest" -type f -exec chmod 644 {} +
+echo "Done: $dest"; ls "$dest"
+REMOTE

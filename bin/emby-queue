@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Usage: bin/emby-queue [--animation] "<Movies/Title (Year)|TV/Show (Year)>"...
+# Queues a compression job on the server. Jobs run one after another (flock) and keep going if
+# this machine goes offline. Progress: ssh $SERVER tail -F $SERVER_WORKDIR/compress.log
+set -euo pipefail
+source "$(dirname "$0")/_config.sh"
+[[ $# -gt 0 ]] || { echo "usage: emby-queue [--animation] <path>..." >&2; exit 1; }
+# Copy the script under a content-hashed name so running jobs never see it change.
+h=$(shasum "$ROOT/bin/emby-compress" | cut -c1-8)
+remote="$SERVER_WORKDIR/emby-compress-$h"
+ssh "$SERVER" mkdir -p $(q "$SERVER_WORKDIR")
+ssh "$SERVER" test -x $(q "$remote") || { scp -q "$ROOT/bin/emby-compress" "$SERVER:$(q "$remote")"; ssh "$SERVER" chmod +x $(q "$remote"); }
+ssh "$SERVER" env $(q LIBRARY_CONTAINER="$LIBRARY_CONTAINER" EMBY_CONTAINER="$EMBY_CONTAINER" FFMPEG="$FFMPEG" FFPROBE="$FFPROBE" COMPRESS_JOBS="$COMPRESS_JOBS") \
+  nohup flock $(q "$SERVER_WORKDIR/compress.lock" "$remote" "$@") '>>' $(q "$SERVER_WORKDIR/compress.log") '2>&1' '</dev/null' '&'
+echo "Queued: $*"

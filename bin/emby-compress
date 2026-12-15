@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Runs ON THE SERVER (bin/emby-queue copies it there). Do not edit a copy while a job is using it.
+# Re-encodes non-HEVC/H.264 video to x265 CRF 20 (-preset slow), copying audio, subtitles and chapters.
+# Interlaced sources are deinterlaced (bwdif). Each file is replaced only after its duration matches.
+#
+# Usage: emby-compress [--animation] "<path relative to the library root>"...
+# Env (from emby-queue): LIBRARY_CONTAINER EMBY_CONTAINER FFMPEG FFPROBE COMPRESS_JOBS
+set -uo pipefail
+tune=""; [[ ${1:-} == --animation ]] && { tune="-tune animation"; shift; }
+: "${COMPRESS_JOBS:=8}" "${FFMPEG:=ffmpeg}" "${FFPROBE:=ffprobe}"
+run() { if [[ -n ${EMBY_CONTAINER:-} ]]; then docker exec -e TUNE="$tune" -e FFMPEG="$FFMPEG" -e FFPROBE="$FFPROBE" "$EMBY_CONTAINER" "$@"; else TUNE="$tune" "$@"; fi; }
+export -f run 2>/dev/null; export tune EMBY_CONTAINER FFMPEG FFPROBE
+
+for p in "$@"; do
+  run find "$LIBRARY_CONTAINER/$p" -name '*.mkv' ! -name '*.tmp.mkv' ! -name '._*' -print0
+done | xargs -0 -P"$COMPRESS_JOBS" -I{} bash -c 'run sh -c '"'"'
+f="$1"; t="${f%.mkv}.tmp.mkv"
+v=$($FFPROBE -v error -select_streams v:0 -show_entries stream=codec_name,field_order -of csv=p=0 "$f")
+case "$v" in hevc*|h264*) echo "skip (already ${v%%,*}): $f"; exit 0;; esac
+vf=""; case "$v" in *,tt*|*,bb*|*,tb*|*,bt*) vf="-vf bwdif";; esac
+$FFMPEG -nostdin -v error -y -i "$f" -map 0 -c copy -c:v libx265 -preset slow -crf 20 $TUNE $vf -pix_fmt yuv420p \
+  -x265-params log-level=error:pools=16 "$t" || { rm -f "$t"; echo "FAIL: $f"; exit 1; }
+a=$($FFPROBE -v error -show_entries format=duration -of csv=p=0 "$f"); b=$($FFPROBE -v error -show_entries format=duration -of csv=p=0 "$t")
+awk -v a="$a" -v b="$b" "BEGIN{exit !((a-b)<1 && (b-a)<1)}" || { rm -f "$t"; echo "FAIL duration $a vs $b: $f"; exit 1; }
+chmod 644 "$t"; mv "$t" "$f"; echo "done: $f ($(du -h "$f" | cut -f1))"
+'"'"' _ "$1"' _ {}
+echo "ALL DONE: $*"
