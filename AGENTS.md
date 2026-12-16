@@ -44,6 +44,16 @@ rip on a Mac with MakeMKV → identify → name → upload to the server → com
 Ripping (on the Mac, limited by the drive) overlaps fine with compression (on the server's CPU). The Mac must stay
 awake until the rip and upload finish; after that everything happens on the server.
 
+**Mac housekeeping**
+- **Stop macOS auto-playing DVDs.** It can grab the drive, so MakeMKV sees no disc:
+  `defaults write com.apple.digihub com.apple.digihub.dvd.video.appeared -dict action -int 1` (= Ignore; also in
+  System Settings → CDs & DVDs while a drive is connected).
+- **Keep the Mac awake** for long unattended sessions: `nohup caffeinate -dimsu -t 21600 >/dev/null 2>&1 & disown`.
+  Don't run it as an agent background task: those are killed at the agent's time limit.
+- **SSH keys in a password manager agent** (1Password, etc.) stop signing when it locks while the user is away.
+  Server jobs keep running, but new SSH connections fail. Tell the user why updates stopped, and put anything
+  long-running on the server, not on the Mac.
+
 ## Metadata sources (name things so these match)
 
 Emby identifies media by looking the folder/file name up in these databases. Name as **they** list the title:
@@ -134,7 +144,8 @@ better than documented: one dated bullet each, with what to change. Write it as 
 
 Every so often (after a fix, a new kind of disc, or when a few general learnings have piled up), **suggest**
 turning the general ones into an issue or pull request on the upstream repo (`gh repo view` / `git remote -v`).
-Strip anything personal first: hostnames, IPs, paths, usernames, library contents. Only open one after the user agrees.
+Strip anything personal first: hostnames, IPs, paths, usernames, library contents. Only open one after the user agrees. If the user maintains the upstream repo and prefers it, commit and
+push straight to it instead (note that preference in `local/SERVER.md`).
 Mark learnings as `→ upstreamed (#n)` once they're in.
 
 ## Gotchas

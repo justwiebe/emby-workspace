@@ -13,6 +13,8 @@ odd about this setup. Discover what you can; ask only for what you can't find. N
 - **SSH:** `grep -iA3 '^Host ' ~/.ssh/config`, then `ssh -o BatchMode=yes <host> hostname`. If key login fails,
   ask the user to set it up (don't take passwords in chat).
 - **MakeMKV:** `ls /Applications/MakeMKV.app/Contents/MacOS/makemkvcon`. Also check `drutil status` for the drive.
+- **DVD autoplay:** offer to turn it off (`defaults write com.apple.digihub com.apple.digihub.dvd.video.appeared -dict action -int 1`).
+- **SSH agent:** if keys live in a password manager agent, warn that it may stop signing when locked.
 - `RIP_DIR`: ask; the default is `~/Movies`. Note any unrelated app folders there (iMovie, etc.) to ignore.
 
 ## 2. Server side (over SSH)
