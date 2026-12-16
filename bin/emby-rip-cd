@@ -21,15 +21,21 @@ done
 python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))["media"]' "$work/rel.json" >/dev/null || { echo "MusicBrainz lookup failed" >&2; exit 1; }
 
 if [[ -z $resume ]]; then
-# Device: the CD's BSD disk; unmount the cddafs volume so cd-paranoia gets exclusive access
+# cd-paranoia finds the drive itself; leave the cddafs volume mounted (unmounting hides the drive from it)
+# A freshly inserted disc takes a while to appear: wait up to 2 minutes
+for _ in $(seq 60); do
+  dev=$(diskutil list | awk '/CD_partition_scheme/{print $NF; exit}')
+  [[ -n $dev ]] && break; sleep 2
+done
 drutil toc > "$work/toc.txt" 2>/dev/null || true
-dev=$(diskutil list | awk '/CD_partition_scheme/{print $NF; exit}')
 [[ -n $dev ]] || { echo "No audio CD found" >&2; exit 1; }
-diskutil unmount "/dev/$dev" >/dev/null 2>&1 || true
 
+osascript -e 'quit app "Music"' >/dev/null 2>&1 || true   # macOS may open Music on CD insert
 echo "Ripping /dev/${dev}…"
 # macOS libcdio spams "could not read trackinfo"/"Device not configured" warnings (GBs of log); drop them.
-( cd "$work" && cd-paranoia -d "/dev/r$dev" -B 2>&1 | tr '\r' '\n' | grep -avE 'could not read trackinfo|Device not configured|PROGRESS' >"$work/paranoia.log" ) || true
+# drutil toc holds the drive for a few seconds; wait until cd-paranoia can see it
+for _ in $(seq 24); do cd-paranoia -Q >/dev/null 2>&1 && break; sleep 5; done
+( cd "$work" && cd-paranoia -B 2>&1 | tr '\r' '\n' | grep -avE 'could not read trackinfo|Device not configured|PROGRESS' >"$work/paranoia.log" ) || true
 # Verify every track is exactly the length the TOC says (bytes = sectors*2352 + 44-byte WAV header)
 python3 -I "$(dirname "$0")/_cd_tag.py" --verify "$work" || { echo "Track length mismatch; WAVs kept in $work" >&2; exit 1; }
 drutil eject >/dev/null 2>&1 || true
