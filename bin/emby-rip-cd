@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Usage: bin/emby-rip-cd <musicbrainz-release-id> [disc-number] [--no-push]
+# Rips the audio CD in the drive with cd-paranoia (error-correcting), encodes FLAC, tags every track from the
+# MusicBrainz release (incl. MBIDs), fetches cover art, names files for Emby, ejects, then bin/emby-push music.
+# Needs: cd-paranoia (brew install libcdio-paranoia), flac/metaflac, curl, python3.
+set -euo pipefail
+source "$(dirname "$0")/_config.sh"
+rel=${1:?release MBID}; discno=${2:-1}; push=1; [[ ${3:-} == --no-push ]] && push=0
+UA="emby-workspace/0.1"
+work=$(mktemp -d "${TMPDIR:-/tmp}/emby-rip-cd.XXXX")
+
+# MusicBrainz metadata (retry: the API rate-limits and is sometimes busy)
+for i in $(seq 1 20); do
+  curl -sf -A "$UA" "https://musicbrainz.org/ws/2/release/$rel?fmt=json&inc=recordings+artist-credits" > "$work/rel.json" \
+    && python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))["media"]' "$work/rel.json" 2>/dev/null && break
+  sleep 15
+done
+python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))["media"]' "$work/rel.json" >/dev/null || { echo "MusicBrainz lookup failed" >&2; exit 1; }
+
+# Device: the CD's BSD disk; unmount the cddafs volume so cd-paranoia gets exclusive access
+dev=$(diskutil list | awk '/CD_partition_scheme/{print $NF; exit}')
+[[ -n $dev ]] || { echo "No audio CD found" >&2; exit 1; }
+diskutil unmount "/dev/$dev" >/dev/null 2>&1 || true
+
+echo "Ripping /dev/${dev}…"
+( cd "$work" && cd-paranoia -d "/dev/r$dev" -B >"$work/paranoia.log" 2>&1 )
+grep -iE "error|skip|scratch" "$work/paranoia.log" | grep -v "^$" | head -5 || true
+drutil eject >/dev/null 2>&1 || true
+
+# Encode, tag, rename; prints the album folder relative to RIP_DIR and the artist folder
+IFS=$'\t' read -r albumdir artistdir < <(python3 -I - "$work" "$discno" "$RIP_DIR" <<'PY'
+import json, os, re, subprocess, sys, glob
+work, discno, ripdir = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+r = json.load(open(f"{work}/rel.json"))
+credit = lambda ac: "".join(a["name"] + a.get("joinphrase", "") for a in ac)
+safe = lambda s: re.sub(r'[/:\\]', '-', s).replace('?', '').replace('"', "'").strip().rstrip('.')
+albumartist = credit(r["artist-credit"]); album = r["title"]; year = (r.get("date") or "")[:4]
+media = [m for m in r["media"] if m.get("position", 1) == discno][0]
+ndiscs = len(r["media"])
+folder = f"{safe(albumartist)}/{safe(album)}" + (f" ({year})" if year else "")
+out = os.path.join(ripdir, folder); os.makedirs(out, exist_ok=True)
+wavs = sorted(glob.glob(f"{work}/track*.cdda.wav"))
+tracks = media["tracks"]
+if len(wavs) != len(tracks):
+    sys.exit(f"track count mismatch: ripped {len(wavs)}, release has {len(tracks)}")
+for wav, t in zip(wavs, tracks):
+    n = int(t["position"])
+    name = (f"{discno}-" if ndiscs > 1 else "") + f"{n:02d} - {safe(t['title'])}.flac"
+    dst = os.path.join(out, name)
+    tags = {"TITLE": t["title"], "ARTIST": credit(t["artist-credit"]), "ALBUM": album,
+            "ALBUMARTIST": albumartist, "TRACKNUMBER": str(n), "TRACKTOTAL": str(len(tracks)),
+            "DISCNUMBER": str(discno), "DISCTOTAL": str(ndiscs), "DATE": r.get("date", ""),
+            "MUSICBRAINZ_ALBUMID": r["id"], "MUSICBRAINZ_TRACKID": t["recording"]["id"],
+            "MUSICBRAINZ_RELEASETRACKID": t["id"]}
+    if albumartist == "Various Artists": tags["COMPILATION"] = "1"
+    args = ["flac", "-s", "-8", "-f", "-o", dst] + [f"--tag={k}={v}" for k, v in tags.items() if v] + [wav]
+    subprocess.run(args, check=True)
+print(folder + "\t" + safe(albumartist))
+PY
+)
+cover="$RIP_DIR/$albumdir/cover.jpg"
+curl -sfL -A "$UA" "https://coverartarchive.org/release/$rel/front" -o "$cover" || { rm -f "$cover"; echo "no cover art"; }
+echo "Ripped to $RIP_DIR/$albumdir"; ls "$RIP_DIR/$albumdir"
+rm -rf "$work"
+[[ $push == 1 ]] && "$(dirname "$0")/emby-push" music "$artistdir"

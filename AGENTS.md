@@ -105,19 +105,19 @@ album folder. Compilations: album artist `Various Artists`. Multi-disc: `Disc 1/
 - Discs often hold the main feature twice, plus "play all" titles. Rip one copy; skip short extras unless asked.
 - Movie year: check the runtime against the candidates (e.g. Batman 1:44 = 1966, 2:06 = 1989), then confirm with frames.
 
-## Ripping CDs (initial; refine with use)
+## Ripping CDs
 
-- **Tool:** not chosen yet. The best option on macOS is **XLD** (`brew install --cask xld`): secure ripping with
-  AccurateRip verification, FLAC output, MusicBrainz/CDDB metadata and cover art. A CLI-only alternative is
-  `brew install cdparanoia flac` plus tagging. Ask the user before installing.
-- **Format:** FLAC (lossless, about 50–60% of WAV, every Emby client plays it or Emby converts it). Don't compress further.
-- **Metadata:** look the disc up on MusicBrainz (by disc ID or artist + album + track count). Tag every
-  file, including MusicBrainz IDs, so Emby matches without guessing. MusicBrainz Picard
-  (`brew install --cask musicbrainz-picard`) can tag and rename in one pass.
-- **Verify:** check the track count and lengths against the MusicBrainz release, plus AccurateRip results if available.
-- **Push:** `bin/emby-push music "<Artist>"` uploads into the music library (`LIB_MUSIC` in config). Merging into an
-  existing artist folder is fine. No compression step.
-- Log in `local/rips.jsonl` with `"kind":"music"`, the album and the MusicBrainz release ID.
+- **Tool:** `cd-paranoia` (`brew install libcdio-paranoia`): error-correcting reads. It runs at about 1× speed on a
+  USB DVD drive (about an hour per CD). The XLD Homebrew cask is disabled (it fails Gatekeeper), and copying the AIFFs macOS
+  shows in `/Volumes/<CD>` is slower still and unverified.
+- **Identify:** compute the MusicBrainz disc ID from `drutil toc` and look it up
+  (`/ws/2/discid/<id>`). An exact disc-ID match settles the release, including which disc of a set it is.
+- **`bin/emby-rip-cd <release-mbid> [disc#]`** does the rest: rip all tracks, FLAC `-8`, tag from MusicBrainz
+  (incl. MBIDs, `COMPILATION=1` for Various Artists), Cover Art Archive `cover.jpg`, name files, eject, and push to
+  `LIB_MUSIC`. Run it with `nohup … & disown`, since it outlasts agent background-task limits.
+- MusicBrainz sometimes answers "server is busy"; the script retries. Send a generic User-Agent; no personal details.
+- Also stop macOS opening Music on CD insert: `defaults write com.apple.digihub com.apple.digihub.cd.music.appeared -dict action -int 1`.
+- Format: FLAC, no further compression. Log `"kind":"music"` with the release MBID in `local/rips.jsonl`.
 
 ## Compression
 
