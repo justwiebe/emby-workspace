@@ -168,3 +168,16 @@ Mark learnings as `→ upstreamed (#n)` once they're in.
 - Server paths may contain odd characters (e.g. a trailing space in a dataset name). Always quote.
 - **Long jobs:** watch the server log with a Monitor (`tail -F … | grep --line-buffered -E "done:|FAIL|ALL DONE"`)
   and report each file as it finishes.
+- **Before moving or renaming library folders:** back the library up, and save what Emby keeps outside the files.
+  Covers set in Emby's UI live in `config/metadata/library/<id>/folder.*`, tied to the item, so a moved folder
+  loses them: copy them into the folder as `folder.jpg` first. Albums (and audio-book series) take their art from
+  the audio files, so also embed it (`covr`/`APIC`). User playlists (`config/data/userplaylists/*.m3u`) list file
+  paths: remap them after the move (matching on an audio-only hash survives retagging). Per-album `.m3u` files
+  from rippers show up as Emby playlists; don't delete them without asking.
+- **A library scan doesn't re-read artwork** for existing items: use Refresh metadata with "Replace existing images".
+- **Tools on the server:** ffmpeg/ffprobe may exist only inside the Emby container (`docker exec <container> …`,
+  container paths). If there's no pip/venv, unzip the pure-Python `mutagen` wheel into a folder and use `PYTHONPATH`.
+- **Spoken word** (audio drama, Bible readings, podcasts) belongs in an Audio Books library, not Music: one folder per
+  book, `Disc N/` subfolders, and one album tag across discs (not `Title (disc 2)`) so it shows as one book.
+- **WAV → FLAC:** check the WAV's codec first; ADPCM/µ-law WAVs grow when made lossless. Verify by comparing the
+  decoded audio's md5 before deleting the WAV.

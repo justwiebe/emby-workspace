@@ -17,5 +17,10 @@ Check, per library (Movies, TV):
 5. **Junk:** `._*`, `.DS_Store`, leftover `*.tmp.mkv` (when no compression job is running).
 6. **Permissions:** anything not owned by `$EMBY_OWNER`, or not readable (dirs 755, files 644).
 
+For **Music**, also check: loose files at the library root; `Artist - Album` folders instead of `Artist/Album (Year)/`;
+albums without MusicBrainz IDs (look them up and match tracks by title before retagging); labels or series names
+tagged as the artist; one album split per disc; placeholder tags ("New Artist", "Track 1"); WAV files (lossless
+FLAC saves ~45%); identical audio under two names; empty or zero-byte files; spoken word that belongs in Audio Books.
+
 Report as a short table per category, with the space that compression could save (about 70% for animation, about
 60% for live action). Offer fixes; on approval, delete or move only what the user confirmed.
