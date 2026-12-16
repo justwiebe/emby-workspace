@@ -107,12 +107,20 @@ album folder. Compilations: album artist `Various Artists`. Multi-disc: `Disc 1/
 
 ## Ripping CDs
 
-- **Tool:** `cd-paranoia` (`brew install libcdio-paranoia`): error-correcting reads. It runs at about 1× speed on a
-  USB DVD drive (about an hour per CD). The XLD Homebrew cask is disabled (it fails Gatekeeper), and copying the AIFFs macOS
-  shows in `/Volumes/<CD>` is slower still and unverified.
+- **Default: copy the tracks macOS mounts** (`/Volumes/<CD>/N Title.aiff`, via cddafs) and convert them with
+  `afconvert`: about 5× on a USB DVD drive, so ~15 min per CD. Each track's length is checked against the disc's TOC.
+  The drive's own error correction applies, but there's no re-reading of scratched spots and no AccurateRip check.
+- **If you value accuracy over speed**, pick one of these instead:
+  - `emby-rip-cd … --paranoia`: `cd-paranoia` (`brew install libcdio-paranoia`) re-reads until results agree.
+    On some USB drives under macOS it runs at ~1× or stalls (`-S`/`-Z` didn't help in testing). It can't see the
+    drive while the volume is unmounted, or for ~10 s after `drutil toc`.
+  - **XLD** (download from its site; the Homebrew cask is disabled because it fails Gatekeeper; approve it once in
+    System Settings → Privacy & Security): secure ripping plus **AccurateRip** verification against other
+    people's rips. GUI-driven, so the user clicks through each CD; tag/name the output to the rules below.
+  - Either way, a clean disc gives identical audio; the difference is only on scratched discs.
 - **Identify:** compute the MusicBrainz disc ID from `drutil toc` and look it up
   (`/ws/2/discid/<id>`). An exact disc-ID match settles the release, including which disc of a set it is.
-- **`bin/emby-rip-cd <release-mbid> [disc#]`** does the rest: rip all tracks, FLAC `-8`, tag from MusicBrainz
+- **`bin/emby-rip-cd <release-mbid> [disc#] [--paranoia]`** does the rest: rip all tracks, FLAC `-8`, tag from MusicBrainz
   (incl. MBIDs, `COMPILATION=1` for Various Artists), Cover Art Archive `cover.jpg`, name files, eject, and push to
   `LIB_MUSIC`. Run it with `nohup … & disown`, since it outlasts agent background-task limits.
 - MusicBrainz sometimes answers "server is busy"; the script retries. Send a generic User-Agent; no personal details.

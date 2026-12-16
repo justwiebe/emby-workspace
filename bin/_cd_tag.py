@@ -1,13 +1,14 @@
 # Called by bin/emby-rip-cd: encode ripped WAVs to FLAC, tag from MusicBrainz release JSON, name files.
 # Args: <workdir with rel.json + track*.cdda.wav> <disc#> <RIP_DIR>. Prints '<album folder>\t<artist folder>'.
-import json, os, re, subprocess, sys, glob
-if sys.argv[1] == "--verify":  # compare WAV sizes with the drutil TOC saved before ripping
+import json, os, re, subprocess, sys, glob, wave
+if sys.argv[1] == "--verify":  # compare WAV audio lengths with the drutil TOC saved before ripping
     work = sys.argv[2]; t = open(f"{work}/toc.txt").read()
     fr = lambda m, s, f: (int(m) * 60 + int(s)) * 75 + int(f)
     st = [fr(*x) for x in re.findall(r"Track +\d+: +(\d+):(\d+)\.(\d+)", t)]
     lo = fr(*re.search(r"Lead-out: +(\d+):(\d+)\.(\d+)", t).groups())
     bad = [i for i, (a, b) in enumerate(zip(st, st[1:] + [lo]), 1)
-           if os.path.getsize(f"{work}/track{i:02d}.cdda.wav") != (b - a) * 2352 + 44]
+           if not os.path.exists(f"{work}/track{i:02d}.cdda.wav")
+           or wave.open(f"{work}/track{i:02d}.cdda.wav").getnframes() * 4 != (b - a) * 2352]
     print(f"verified {len(st) - len(bad)}/{len(st)} tracks", f"bad: {bad}" if bad else ""); sys.exit(1 if bad else 0)
 work, discno, ripdir = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 r = json.load(open(f"{work}/rel.json"))

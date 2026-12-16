@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Usage: bin/emby-rip-cd <musicbrainz-release-id> [disc-number] [--no-push] [--resume <workdir>]
+# Usage: bin/emby-rip-cd <musicbrainz-release-id> [disc-number] [--paranoia] [--no-push] [--resume <workdir>]
 # Runs on macOS bash 3.2: keep heredocs out of $( ) / <( ) — Python lives in bin/_cd_tag.py.
-# Rips the audio CD in the drive with cd-paranoia (error-correcting), encodes FLAC, tags every track from the
+# Rips the audio CD in the drive by copying the tracks macOS mounts (fast, ~5x), or with --paranoia via
+# cd-paranoia (error-correcting, but ~1x or stalling on some USB drives). Then encodes FLAC, tags every track from the
 # MusicBrainz release (incl. MBIDs), fetches cover art, names files for Emby, ejects, then bin/emby-push music.
-# Needs: cd-paranoia (brew install libcdio-paranoia), flac/metaflac, curl, python3.
+# Needs: flac/metaflac (+ cd-paranoia from libcdio-paranoia for --paranoia), curl, python3.
 set -euo pipefail
 source "$(dirname "$0")/_config.sh"
 rel=${1:?release MBID}; discno=${2:-1}; shift $(( $# < 2 ? $# : 2 ))
-push=1; resume=""
-while [[ $# -gt 0 ]]; do case $1 in --no-push) push=0;; --resume) resume=$2; shift;; esac; shift; done
+push=1; resume=""; paranoia=0
+while [[ $# -gt 0 ]]; do case $1 in --no-push) push=0;; --paranoia) paranoia=1;; --resume) resume=$2; shift;; esac; shift; done
 UA="emby-workspace/0.1"
 work=${resume:-$(mktemp -d "${TMPDIR:-/tmp}/emby-rip-cd.XXXX")}
 
@@ -21,7 +22,7 @@ done
 python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))["media"]' "$work/rel.json" >/dev/null || { echo "MusicBrainz lookup failed" >&2; exit 1; }
 
 if [[ -z $resume ]]; then
-# cd-paranoia finds the drive itself; leave the cddafs volume mounted (unmounting hides the drive from it)
+# Leave the cddafs volume mounted: the copy reads from it, and unmounting hides the drive from cd-paranoia
 # A freshly inserted disc takes a while to appear: wait up to 2 minutes
 for _ in $(seq 60); do
   dev=$(diskutil list | awk '/CD_partition_scheme/{print $NF; exit}')
@@ -32,11 +33,24 @@ drutil toc > "$work/toc.txt" 2>/dev/null || true
 
 osascript -e 'quit app "Music"' >/dev/null 2>&1 || true   # macOS may open Music on CD insert
 echo "Ripping /dev/${dev}…"
+if [[ $paranoia == 1 ]]; then
 # macOS libcdio spams "could not read trackinfo"/"Device not configured" warnings (GBs of log); drop them.
 # drutil toc holds the drive for a few seconds; wait until cd-paranoia can see it
 for _ in $(seq 24); do cd-paranoia -Q >/dev/null 2>&1 && break; sleep 5; done
 ( cd "$work" && cd-paranoia -B 2>&1 | tr '\r' '\n' | grep -avE 'could not read trackinfo|Device not configured|PROGRESS' >"$work/paranoia.log" ) || true
-# Verify every track is exactly the length the TOC says (bytes = sectors*2352 + 44-byte WAV header)
+else
+# Copy the AIFFs macOS's cddafs exposes ("N Title.aiff") and convert them to WAV
+# drutil toc briefly unmounts the volume: wait for it to come back
+for _ in $(seq 30); do
+  vol=$(mount | sed -n "s|^/dev/$dev on \(.*\) (cddafs.*|\1|p"); [[ -d $vol ]] && break; sleep 3
+done
+[[ -d $vol ]] || { echo "CD volume not mounted" >&2; exit 1; }
+for f in "$vol"/*.aiff; do
+  n=$(basename "$f"); n=${n%% *}
+  afconvert -f WAVE -d LEI16 "$f" "$work/track$(printf %02d "$n").cdda.wav"
+done
+fi
+# Verify every track is exactly the length the TOC says (audio bytes = sectors*2352)
 python3 -I "$(dirname "$0")/_cd_tag.py" --verify "$work" || { echo "Track length mismatch; WAVs kept in $work" >&2; exit 1; }
 drutil eject >/dev/null 2>&1 || true
 fi
