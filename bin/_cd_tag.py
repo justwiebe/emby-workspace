@@ -9,7 +9,14 @@ if sys.argv[1] == "--verify":  # compare WAV audio lengths with the drutil TOC s
     bad = [i for i, (a, b) in enumerate(zip(st, st[1:] + [lo]), 1)
            if not os.path.exists(f"{work}/track{i:02d}.cdda.wav")
            or wave.open(f"{work}/track{i:02d}.cdda.wav").getnframes() * 4 != (b - a) * 2352]
-    print(f"verified {len(st) - len(bad)}/{len(st)} tracks", f"bad: {bad}" if bad else ""); sys.exit(1 if bad else 0)
+    def silent(path):  # a misread can give the right length but all zeros: sample 20 spots for real audio
+        w = wave.open(path); n = w.getnframes(); loud = 0
+        for k in range(20):
+            w.setpos(n * k // 20); b = w.readframes(4410)
+            loud += sum(1 for x in b if x) > len(b) // 4
+        return loud < 5
+    bad += [i for i in range(1, len(st) + 1) if i not in bad and silent(f"{work}/track{i:02d}.cdda.wav")]
+    print(f"verified {len(st) - len(bad)}/{len(st)} tracks (length + not silent)", f"bad: {sorted(bad)}" if bad else ""); sys.exit(1 if bad else 0)
 work, discno, ripdir = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 r = json.load(open(f"{work}/rel.json"))
 credit = lambda ac: "".join(a["name"] + a.get("joinphrase", "") for a in ac)
