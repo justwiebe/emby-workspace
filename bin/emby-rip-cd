@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Usage: bin/emby-rip-cd <musicbrainz-release-id> [disc-number] [--no-push]
+# Usage: bin/emby-rip-cd <musicbrainz-release-id> [disc-number] [--no-push] [--resume <workdir>]
+# Runs on macOS bash 3.2: keep heredocs out of $( ) / <( ) — Python lives in bin/_cd_tag.py.
 # Rips the audio CD in the drive with cd-paranoia (error-correcting), encodes FLAC, tags every track from the
 # MusicBrainz release (incl. MBIDs), fetches cover art, names files for Emby, ejects, then bin/emby-push music.
 # Needs: cd-paranoia (brew install libcdio-paranoia), flac/metaflac, curl, python3.
 set -euo pipefail
 source "$(dirname "$0")/_config.sh"
-rel=${1:?release MBID}; discno=${2:-1}; push=1; [[ ${3:-} == --no-push ]] && push=0
+rel=${1:?release MBID}; discno=${2:-1}; shift $(( $# < 2 ? $# : 2 ))
+push=1; resume=""
+while [[ $# -gt 0 ]]; do case $1 in --no-push) push=0;; --resume) resume=$2; shift;; esac; shift; done
 UA="emby-workspace/0.1"
-work=$(mktemp -d "${TMPDIR:-/tmp}/emby-rip-cd.XXXX")
+work=${resume:-$(mktemp -d "${TMPDIR:-/tmp}/emby-rip-cd.XXXX")}
 
 # MusicBrainz metadata (retry: the API rate-limits and is sometimes busy)
 for i in $(seq 1 20); do
@@ -17,47 +20,24 @@ for i in $(seq 1 20); do
 done
 python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))["media"]' "$work/rel.json" >/dev/null || { echo "MusicBrainz lookup failed" >&2; exit 1; }
 
+if [[ -z $resume ]]; then
 # Device: the CD's BSD disk; unmount the cddafs volume so cd-paranoia gets exclusive access
+drutil toc > "$work/toc.txt" 2>/dev/null || true
 dev=$(diskutil list | awk '/CD_partition_scheme/{print $NF; exit}')
 [[ -n $dev ]] || { echo "No audio CD found" >&2; exit 1; }
 diskutil unmount "/dev/$dev" >/dev/null 2>&1 || true
 
 echo "Ripping /dev/${dev}…"
-( cd "$work" && cd-paranoia -d "/dev/r$dev" -B >"$work/paranoia.log" 2>&1 )
-grep -iE "error|skip|scratch" "$work/paranoia.log" | grep -v "^$" | head -5 || true
+# macOS libcdio spams "could not read trackinfo"/"Device not configured" warnings (GBs of log); drop them.
+( cd "$work" && cd-paranoia -d "/dev/r$dev" -B 2>&1 | tr '\r' '\n' | grep -avE 'could not read trackinfo|Device not configured|PROGRESS' >"$work/paranoia.log" ) || true
+# Verify every track is exactly the length the TOC says (bytes = sectors*2352 + 44-byte WAV header)
+python3 -I "$(dirname "$0")/_cd_tag.py" --verify "$work" || { echo "Track length mismatch; WAVs kept in $work" >&2; exit 1; }
 drutil eject >/dev/null 2>&1 || true
+fi
 
 # Encode, tag, rename; prints the album folder relative to RIP_DIR and the artist folder
-IFS=$'\t' read -r albumdir artistdir < <(python3 -I - "$work" "$discno" "$RIP_DIR" <<'PY'
-import json, os, re, subprocess, sys, glob
-work, discno, ripdir = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-r = json.load(open(f"{work}/rel.json"))
-credit = lambda ac: "".join(a["name"] + a.get("joinphrase", "") for a in ac)
-safe = lambda s: re.sub(r'[/:\\]', '-', s).replace('?', '').replace('"', "'").strip().rstrip('.')
-albumartist = credit(r["artist-credit"]); album = r["title"]; year = (r.get("date") or "")[:4]
-media = [m for m in r["media"] if m.get("position", 1) == discno][0]
-ndiscs = len(r["media"])
-folder = f"{safe(albumartist)}/{safe(album)}" + (f" ({year})" if year else "")
-out = os.path.join(ripdir, folder); os.makedirs(out, exist_ok=True)
-wavs = sorted(glob.glob(f"{work}/track*.cdda.wav"))
-tracks = media["tracks"]
-if len(wavs) != len(tracks):
-    sys.exit(f"track count mismatch: ripped {len(wavs)}, release has {len(tracks)}")
-for wav, t in zip(wavs, tracks):
-    n = int(t["position"])
-    name = (f"{discno}-" if ndiscs > 1 else "") + f"{n:02d} - {safe(t['title'])}.flac"
-    dst = os.path.join(out, name)
-    tags = {"TITLE": t["title"], "ARTIST": credit(t["artist-credit"]), "ALBUM": album,
-            "ALBUMARTIST": albumartist, "TRACKNUMBER": str(n), "TRACKTOTAL": str(len(tracks)),
-            "DISCNUMBER": str(discno), "DISCTOTAL": str(ndiscs), "DATE": r.get("date", ""),
-            "MUSICBRAINZ_ALBUMID": r["id"], "MUSICBRAINZ_TRACKID": t["recording"]["id"],
-            "MUSICBRAINZ_RELEASETRACKID": t["id"]}
-    if albumartist == "Various Artists": tags["COMPILATION"] = "1"
-    args = ["flac", "-s", "-8", "-f", "-o", dst] + [f"--tag={k}={v}" for k, v in tags.items() if v] + [wav]
-    subprocess.run(args, check=True)
-print(folder + "\t" + safe(albumartist))
-PY
-)
+IFS=$'\t' read -r albumdir artistdir < <(python3 -I "$(dirname "$0")/_cd_tag.py" "$work" "$discno" "$RIP_DIR")
+[[ -n ${albumdir:-} && -n ${artistdir:-} ]] || { echo "Tagging failed; WAVs kept in $work (resume with --resume $work)" >&2; exit 1; }
 cover="$RIP_DIR/$albumdir/cover.jpg"
 curl -sfL -A "$UA" "https://coverartarchive.org/release/$rel/front" -o "$cover" || { rm -f "$cover"; echo "no cover art"; }
 echo "Ripped to $RIP_DIR/$albumdir"; ls "$RIP_DIR/$albumdir"

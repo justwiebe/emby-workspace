@@ -153,6 +153,9 @@ Mark learnings as `→ upstreamed (#n)` once they're in.
 - **Remote quoting:** `ssh host cmd args` re-parses args in the server's login shell. Quote with `printf %q`
   (`q` in `bin/_config.sh`); titles contain spaces, `'`, `(`.
 - **rsync to an SMB mount** fails on temp files ("write: Is a directory"). Use `--inplace`.
+- **macOS `bash` is 3.2.** A heredoc inside `$( )`/`<( )` is mis-parsed: put embedded Python etc. in its own file.
+  Write `${VAR}` when any character follows a variable (`"$VAR…"` breaks under `set -u`).
+- **Expensive steps (ripping) keep their output on failure and can resume** (`emby-rip-cd --resume <workdir>`).
 - **Don't overwrite a script a running job is executing**: bash reads as it goes. `emby-queue` uses hashed names.
 - Server paths may contain odd characters (e.g. a trailing space in a dataset name). Always quote.
 - **Long jobs:** watch the server log with a Monitor (`tail -F … | grep --line-buffered -E "done:|FAIL|ALL DONE"`)
