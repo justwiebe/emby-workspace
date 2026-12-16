@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: bin/emby-push <movie|tv> "<folder in RIP_DIR>"
+# Usage: bin/emby-push <movie|tv|music> "<folder in RIP_DIR>"
 # Uploads the folder over SMB, then on the server moves it into the library (merging into an
 # existing folder), deletes macOS junk and sets ownership/permissions Emby can read.
 set -euo pipefail
 source "$(dirname "$0")/_config.sh"
 kind=${1:?movie|tv}; name=${2:?folder name}
-case $kind in movie) lib=Movies;; tv) lib=TV;; *) echo "kind must be movie or tv" >&2; exit 1;; esac
+case $kind in movie) lib=${LIB_MOVIES:-Movies};; tv) lib=${LIB_TV:-TV};; music) lib=${LIB_MUSIC:-Music};; *) echo "kind must be movie, tv or music" >&2; exit 1;; esac
 SRC="$RIP_DIR/$name"
 [[ -d $SRC ]] || { echo "No such folder: $SRC" >&2; exit 1; }
 [[ -d $SMB_MOUNT ]] || { echo "$SMB_MOUNT not mounted" >&2; exit 1; }

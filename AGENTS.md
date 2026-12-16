@@ -10,6 +10,7 @@ rip on a Mac with MakeMKV → identify → name → upload to the server → com
 - `local/rips.jsonl` is the log of everything ripped. Check it to answer "did I already do X?", and append
   one line per disc you rip (format below).
 - Never commit or publish anything from `local/`: it has hostnames, paths and the user's library.
+- `local/LEARNINGS.md` collects what this workspace learned in use (see **Learnings** below).
 
 ## Skills (`.claude/skills/`)
 
@@ -20,6 +21,7 @@ rip on a Mac with MakeMKV → identify → name → upload to the server → com
 | `identify-episodes` | TV rips need episode numbers, or a rip's content is unclear. |
 | `compress` | Queue/watch compression and report savings. |
 | `library-audit` | Find duplicates, misnamed or uncompressed files, bad permissions. |
+| `rip-cd` | The user inserted an audio CD. |
 
 ## Scripts (`bin/`, read `local/config.env`)
 
@@ -41,6 +43,20 @@ rip on a Mac with MakeMKV → identify → name → upload to the server → com
 
 Ripping (on the Mac, limited by the drive) overlaps fine with compression (on the server's CPU). The Mac must stay
 awake until the rip and upload finish; after that everything happens on the server.
+
+## Metadata sources (name things so these match)
+
+Emby identifies media by looking the folder/file name up in these databases. Name as **they** list the title:
+
+| Library | Primary | Also |
+|---|---|---|
+| Movies | TheMovieDb (TMDb) | OMDb/IMDb; artwork from Fanart.tv |
+| TV | TheTVDB (episode numbering!) | TMDb; Fanart.tv |
+| Music | MusicBrainz (via embedded tags) | TheAudioDB (artist bios/artwork) |
+
+If a title is ambiguous or matches wrongly, pin it with an ID in the **folder** name:
+`Movies/Batman (1966) [tmdbid=2661]/`, `TV/Show (2002) [tvdbid=12345]/`, `[imdbid=tt0060153]`. Look the ID up
+rather than recalling it. Music matches on embedded tags, not folder names, so tag with MusicBrainz IDs.
 
 ## Naming (Emby and Jellyfin)
 
@@ -64,6 +80,11 @@ segment as its own episode. Match the existing library's folder style (`Season 1
 
 Replace `:` with ` -` or drop it (`Spider-Man Homecoming (2017)`); SMB mangles colons.
 
+**Music (CDs)**: `Music/Artist/Album (Year)/NN - Title.flac`, with embedded tags (artist, album artist,
+album, track/disc number, year, and ideally MusicBrainz release/recording IDs) and `cover.jpg` in the
+album folder. Compilations: album artist `Various Artists`. Multi-disc: `Disc 1/`, `Disc 2/` subfolders or
+`1-01 - Title.flac`, with disc numbers in the tags. See **Ripping CDs** below.
+
 ## Ripping (MakeMKV CLI)
 
 - `$MAKEMKVCON -r --minlength=120 info $DISC | grep -E '^(CINFO:2,|TINFO:[0-9]+,(9|10|27),)'`:
@@ -73,6 +94,20 @@ Replace `:` with ` -` or drop it (`Spider-Man Homecoming (2017)`); SMB mangles c
   the user to reseat it if it still fails.
 - Discs often hold the main feature twice, plus "play all" titles. Rip one copy; skip short extras unless asked.
 - Movie year: check the runtime against the candidates (e.g. Batman 1:44 = 1966, 2:06 = 1989), then confirm with frames.
+
+## Ripping CDs (initial; refine with use)
+
+- **Tool:** not chosen yet. The best option on macOS is **XLD** (`brew install --cask xld`): secure ripping with
+  AccurateRip verification, FLAC output, MusicBrainz/CDDB metadata and cover art. A CLI-only alternative is
+  `brew install cdparanoia flac` plus tagging. Ask the user before installing.
+- **Format:** FLAC (lossless, about 50–60% of WAV, every Emby client plays it or Emby converts it). Don't compress further.
+- **Metadata:** look the disc up on MusicBrainz (by disc ID or artist + album + track count). Tag every
+  file, including MusicBrainz IDs, so Emby matches without guessing. MusicBrainz Picard
+  (`brew install --cask musicbrainz-picard`) can tag and rename in one pass.
+- **Verify:** check the track count and lengths against the MusicBrainz release, plus AccurateRip results if available.
+- **Push:** `bin/emby-push music "<Artist>"` uploads into the music library (`LIB_MUSIC` in config). Merging into an
+  existing artist folder is fine. No compression step.
+- Log in `local/rips.jsonl` with `"kind":"music"`, the album and the MusicBrainz release ID.
 
 ## Compression
 
@@ -91,6 +126,16 @@ Keep it.
 {"date":"2026-12-15","disc":"BATMAN","kind":"movie","library":"Movies/Batman (1966)","runtime":"1:44:30","size":"5.9G","compressed":"5.9G->2.1G","notes":""}
 ```
 TV: add `"episodes":"S01E02-S01E17"` and note gaps (e.g. "S01E01 not on disc").
+
+## Learnings
+
+Keep `local/LEARNINGS.md` (gitignored) as a running log of things that surprised you, broke, or worked
+better than documented: one dated bullet each, with what to change. Write it as it happens, not at the end.
+
+Every so often (after a fix, a new kind of disc, or when a few general learnings have piled up), **suggest**
+turning the general ones into an issue or pull request on the upstream repo (`gh repo view` / `git remote -v`).
+Strip anything personal first: hostnames, IPs, paths, usernames, library contents. Only open one after the user agrees.
+Mark learnings as `→ upstreamed (#n)` once they're in.
 
 ## Gotchas
 
