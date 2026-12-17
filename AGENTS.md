@@ -57,6 +57,11 @@ awake until the rip and upload finish; after that everything happens on the serv
 - **SSH keys in a password manager agent** (1Password, etc.) stop signing when it locks while the user is away.
   Server jobs keep running, but new SSH connections fail. Tell the user why updates stopped, and put anything
   long-running on the server, not on the Mac.
+- **Agent background tasks are killed after about 2 hours.** A feature upload over a slow link (VPN, ~1 MB/s) takes
+  longer, so run rip → push → queue chains detached (`(nohup script > log 2>&1 &)`) and wait on the log instead.
+- **Remote network on the same subnet:** if the Mac's local network uses the same range as the server's (both
+  `192.168.1.x`) and the server is reached over a VPN, local routing wins and the server is unreachable ("No route
+  to host"). Change one network's subnet, then remount the share (`osascript -e 'mount volume "smb://…/Share"'`).
 
 ## Metadata sources (name things so these match)
 
@@ -111,6 +116,14 @@ album folder. Compilations: album artist `Various Artists`. Multi-disc: `Disc 1/
 - `$MAKEMKVCON -r mkv $DISC <title#> <dir>`, then `drutil eject`. A DVD takes about 10–20 minutes.
 - "Failed to open disc" right after insertion: the disc is still loading. Check `drutil status`, wait, and ask
   the user to reseat it if it still fails.
+- **"Can't find any usable optical drives"** with a mounted disc, or a title MakeMKV calls fake ("declared length
+  1:45 while its real length is 0:51"): check the drive before blaming the disc. Time a raw read,
+  `dd if=/dev/rdiskN of=/dev/null bs=2048 count=2048 skip=1000000`: a healthy drive reads MB/s; ~75 KB/s or I/O
+  errors mean it is struggling. Slim bus-powered USB drives degrade over long sessions (heat, too little power on a
+  USB 2 link through an adapter): replug, let it cool, use a direct port or powered hub. Quit apps holding the
+  drive (`ioreg -l -w0 | grep -A3 'class SCSITaskUserClient,'` shows them).
+- **After a disc swap macOS can keep the previous disc's volume name.** Trust MakeMKV's `CINFO:2` and frames.
+- Update MakeMKV from the DMG at makemkv.com: the Homebrew cask is disabled (fails Gatekeeper).
 - Discs often hold the main feature twice, plus "play all" titles. Rip one copy; skip short extras unless asked.
 - Movie year: check the runtime against the candidates (e.g. Batman 1:44 = 1966, 2:06 = 1989), then confirm with frames.
 
@@ -172,6 +185,10 @@ Mark learnings as `→ upstreamed (#n)` once they're in.
 - **Remote quoting:** `ssh host cmd args` re-parses args in the server's login shell. Quote with `printf %q`
   (`q` in `bin/_config.sh`); titles contain spaces, `'`, `(`.
 - **rsync to an SMB mount** fails on temp files ("write: Is a directory"). Use `--inplace`.
+- **Resuming an interrupted upload:** a killed rsync can leave a corrupt tail on the partial file, and macOS's
+  openrsync has no `--append-verify` (its `--append` onto the SMB mount hung). Append over SSH from a point well
+  before the end (`dd if=src bs=1M skip=N | ssh host 'dd of=partial bs=1M seek=N conv=notrunc'`), compare md5,
+  then do the server half of `emby-push`. To find a bad region, md5 the file in 256 MB blocks on both sides.
 - **macOS `bash` is 3.2.** A heredoc inside `$( )`/`<( )` is mis-parsed: put embedded Python etc. in its own file.
   Write `${VAR}` when any character follows a variable (`"$VAR…"` breaks under `set -u`).
 - **Expensive steps (ripping) keep their output on failure and can resume** (`emby-rip-cd --resume <workdir>`).
