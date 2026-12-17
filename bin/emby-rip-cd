@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # Usage: bin/emby-rip-cd <musicbrainz-release-id> [disc-number] [--paranoia] [--no-push] [--resume <workdir>]
+#        bin/emby-rip-cd unknown [--paranoia]   # disc not identified yet: rip + verify + eject now, tag later
+# With "unknown" the verified WAVs (and toc.txt) are kept in $RIP_DIR/_rip-<timestamp>. Once the release is found,
+# tag and push with --resume <that dir>; for a disc not on MusicBrainz, encode/tag those WAVs by hand.
+# Always use this script to read a disc rather than copying tracks by hand: it saves the TOC before copying
+# (drutil toc unmounts the CD and kills a copy in progress) and checks every track's length.
 # Runs on macOS bash 3.2: keep heredocs out of $( ) / <( ) — Python lives in bin/_cd_tag.py.
 # Rips the audio CD in the drive by copying the tracks macOS mounts (fast, ~5x), or with --paranoia via
 # cd-paranoia (error-correcting, but ~1x or stalling on some USB drives). Then encodes FLAC, tags every track from the
@@ -7,19 +12,27 @@
 # Needs: flac/metaflac (+ cd-paranoia from libcdio-paranoia for --paranoia), curl, python3.
 set -euo pipefail
 source "$(dirname "$0")/_config.sh"
-rel=${1:?release MBID}; discno=${2:-1}; shift $(( $# < 2 ? $# : 2 ))
+rel=${1:?release MBID or "unknown"}; shift
+discno=1; [[ $# -gt 0 && ${1:0:2} != -- ]] && { discno=$1; shift; }
 push=1; resume=""; paranoia=0
 while [[ $# -gt 0 ]]; do case $1 in --no-push) push=0;; --paranoia) paranoia=1;; --resume) resume=$2; shift;; esac; shift; done
 UA="emby-workspace/0.1"
-work=${resume:-$(mktemp -d "${TMPDIR:-/tmp}/emby-rip-cd.XXXX")}
+if [[ $rel == unknown ]]; then
+  [[ -z $resume ]] || { echo "unknown + --resume makes no sense: give the release MBID" >&2; exit 1; }
+  work="$RIP_DIR/_rip-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$work"
+else
+  work=${resume:-$(mktemp -d "${TMPDIR:-/tmp}/emby-rip-cd.XXXX")}
+fi
 
 # MusicBrainz metadata (retry: the API rate-limits and is sometimes busy)
+if [[ $rel != unknown ]]; then
 for i in $(seq 1 20); do
   curl -sf -A "$UA" "https://musicbrainz.org/ws/2/release/$rel?fmt=json&inc=recordings+artist-credits" > "$work/rel.json" \
     && python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))["media"]' "$work/rel.json" 2>/dev/null && break
   sleep 15
 done
 python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))["media"]' "$work/rel.json" >/dev/null || { echo "MusicBrainz lookup failed" >&2; exit 1; }
+fi
 
 if [[ -z $resume ]]; then
 # Leave the cddafs volume mounted: the copy reads from it, and unmounting hides the drive from cd-paranoia
@@ -54,6 +67,11 @@ fi
 python3 -I "$(dirname "$0")/_cd_tag.py" --verify "$work" || { echo "Track length mismatch; WAVs kept in $work" >&2; exit 1; }
 drutil eject >/dev/null 2>&1 || true
 fi
+if [[ $rel == unknown ]]; then
+  echo "Ripped and verified (not tagged): $work"
+  echo "Tag + push once identified: bin/emby-rip-cd <release-mbid> <disc#> --resume \"$work\""
+  exit 0
+fi
 
 # Encode, tag, rename; prints the album folder relative to RIP_DIR and the artist folder
 IFS=$'\t' read -r albumdir artistdir < <(python3 -I "$(dirname "$0")/_cd_tag.py" "$work" "$discno" "$RIP_DIR")
@@ -62,4 +80,4 @@ cover="$RIP_DIR/$albumdir/cover.jpg"
 curl -sfL -A "$UA" "https://coverartarchive.org/release/$rel/front" -o "$cover" || { rm -f "$cover"; echo "no cover art"; }
 echo "Ripped to $RIP_DIR/$albumdir"; ls "$RIP_DIR/$albumdir"
 rm -rf "$work"
-[[ $push == 1 ]] && "$(dirname "$0")/emby-push" music "$artistdir"
+[[ $push == 1 ]] && "$(dirname "$0")/emby-push" music "$albumdir"

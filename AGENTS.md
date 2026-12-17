@@ -25,9 +25,11 @@ rip on a Mac with MakeMKV → identify → name → upload to the server → com
 
 ## Scripts (`bin/`, read `local/config.env`)
 
-- `bin/emby-push <movie|tv> "<folder in RIP_DIR>"`: upload over SMB to `$SMB_MOUNT/emby-staging`, then on the
-  server move it into the library (merging into an existing folder), delete `._*`/`.DS_Store`, set
-  `$EMBY_OWNER`, dirs 755, files 644.
+- `bin/emby-push <movie|tv|music> "<folder in RIP_DIR>"`: upload over SMB into a per-push folder in
+  `$SMB_MOUNT/emby-staging`, then on the server move it into the library at the same relative path (merging into an
+  existing folder), delete `._*`/`.DS_Store`, set `$EMBY_OWNER`, dirs 755, files 644, and remove the staging folder.
+  Push one album (`"Artist/Album (Year)"`), not a whole artist: ripped folders stay in `RIP_DIR`, so pushing the
+  artist re-uploads everything. Pushes can overlap rips and each other.
 - `bin/emby-queue [--animation] "<Movies/Title (Year)>"...`: queue compression on the server. Jobs run one at a
   time under `flock` and survive the Mac going offline. Log: `$SERVER_WORKDIR/compress.log`.
 - `bin/emby-compress`: the server-side encoder; `emby-queue` copies it over under a content-hashed name.
@@ -48,8 +50,10 @@ awake until the rip and upload finish; after that everything happens on the serv
 - **Stop macOS auto-playing DVDs.** It can grab the drive, so MakeMKV sees no disc:
   `defaults write com.apple.digihub com.apple.digihub.dvd.video.appeared -dict action -int 1` (= Ignore; also in
   System Settings → CDs & DVDs while a drive is connected).
-- **Keep the Mac awake** for long unattended sessions: `nohup caffeinate -dimsu -t 21600 >/dev/null 2>&1 & disown`.
-  Don't run it as an agent background task: those are killed at the agent's time limit.
+- **Keep the Mac awake** for long unattended sessions: `(nohup caffeinate -dimsu -t 21600 >/dev/null 2>&1 &)`.
+  Don't run it as an agent background task: those are killed at the agent's time limit. A plain `& disown` from an
+  agent's shell can still be killed when that command ends: check with `pgrep -lf caffeinate`. On battery (lid
+  closed) macOS sleeps anyway: keep the Mac plugged in with the lid open.
 - **SSH keys in a password manager agent** (1Password, etc.) stop signing when it locks while the user is away.
   Server jobs keep running, but new SSH connections fail. Tell the user why updates stopped, and put anything
   long-running on the server, not on the Mac.
@@ -62,7 +66,12 @@ Emby identifies media by looking the folder/file name up in these databases. Nam
 |---|---|---|
 | Movies | TheMovieDb (TMDb) | OMDb/IMDb; artwork from Fanart.tv |
 | TV | TheTVDB (episode numbering!) | TMDb; Fanart.tv |
-| Music | MusicBrainz (via embedded tags) | TheAudioDB (artist bios/artwork) |
+| Music | MusicBrainz (via embedded tags) | TheAudioDB (artist bios/artwork; its free API key now returns nothing) |
+
+Fallbacks when those come up empty: **Wikipedia's REST summary** (`/api/rest_v1/page/summary/<title>`: extract +
+original image) for artist bios/photos; the **iTunes Search/Lookup API** for albums not on MusicBrainz (`lookup?id=…&entity=song`
+gives track lengths to compare with the TOC; swap `100x100bb` for `1400x1400bb` in the artwork URL). Check a Wikipedia hit
+is the right person, not a generic article.
 
 If a title is ambiguous or matches wrongly, pin it with an ID in the **folder** name:
 `Movies/Batman (1966) [tmdbid=2661]/`, `TV/Show (2002) [tvdbid=12345]/`, `[imdbid=tt0060153]`. Look the ID up
@@ -120,6 +129,8 @@ album folder. Compilations: album artist `Various Artists`. Multi-disc: `Disc 1/
   - Either way, a clean disc gives identical audio; the difference is only on scratched discs.
 - **Identify:** compute the MusicBrainz disc ID from `drutil toc` and look it up
   (`/ws/2/discid/<id>`). An exact disc-ID match settles the release, including which disc of a set it is.
+- **Disc not identified yet?** `bin/emby-rip-cd unknown` rips + verifies now and tags later (`--resume`). Don't copy
+  tracks by hand: `drutil toc` during a copy unmounts the CD and kills it.
 - **`bin/emby-rip-cd <release-mbid> [disc#] [--paranoia]`** does the rest: rip all tracks, FLAC `-8`, tag from MusicBrainz
   (incl. MBIDs, `COMPILATION=1` for Various Artists), Cover Art Archive `cover.jpg`, name files, eject, and push to
   `LIB_MUSIC`. Run it with `nohup … & disown`, since it outlasts agent background-task limits.
@@ -174,6 +185,11 @@ Mark learnings as `→ upstreamed (#n)` once they're in.
   the audio files, so also embed it (`covr`/`APIC`). User playlists (`config/data/userplaylists/*.m3u`) list file
   paths: remap them after the move (matching on an audio-only hash survives retagging). Per-album `.m3u` files
   from rippers show up as Emby playlists; don't delete them without asking.
+- **Music/audiobook metadata: use the API, not `.nfo`.** Emby ignores hand-written `album.nfo`/`artist.nfo` there, and
+  its Nfo saver overwrites `artist.nfo` with blanks. Set Overview with `GET /Users/{u}/Items/{id}`, edit, `POST /Items/{id}`;
+  images with `POST /Items/{id}/Images/Primary` (base64 body).
+- **Composer tags (`TCOM`/`©wrt`) show up as artists** in Emby: junk like "(Slane) Traditional Irish" in the artist list
+  comes from there. Strip or fix composer tags rather than adding artist metadata.
 - **A library scan doesn't re-read artwork** for existing items: use Refresh metadata with "Replace existing images".
 - **Tools on the server:** ffmpeg/ffprobe may exist only inside the Emby container (`docker exec <container> …`,
   container paths). If there's no pip/venv, unzip the pure-Python `mutagen` wheel into a folder and use `PYTHONPATH`.

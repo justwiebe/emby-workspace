@@ -12,6 +12,11 @@ Read the **Ripping CDs** and **Metadata sources** sections of `AGENTS.md` first.
 2. **Identify:** compute the MusicBrainz disc ID from `drutil toc` (track offsets in frames, lead-out, SHA-1 →
    base64 with `._-`) and query `https://musicbrainz.org/ws/2/discid/<id>?fmt=json`. If several releases match,
    show the user the candidates. Without an exact match, search by artist + album and compare track count and lengths.
+   **No exact match? Start reading the disc anyway:** `nohup bin/emby-rip-cd unknown > local/rip-cd-<name>.log 2>&1 & disown`
+   rips, verifies and ejects into `$RIP_DIR/_rip-<timestamp>` while you identify it. Then tag and push with
+   `bin/emby-rip-cd <mbid> <disc#> --resume <that dir>`. Never copy tracks off `/Volumes/…` by hand, and never run
+   `drutil toc` while a disc is being read: it unmounts the CD and the copy dies. Off MusicBrainz, the iTunes
+   lookup API (`lookup?id=…&entity=song`) gives track lengths to compare and artwork (swap `100x100bb` for `1400x1400bb`).
 3. **Rip, tag, push:** `nohup bin/emby-rip-cd <release-mbid> <disc#> > local/rip-cd-<name>.log 2>&1 & disown`, then
    watch for it to finish. It ejects when the reading is done (~1 h per CD).
 4. **Check** the "verified N/N tracks" line, `metaflac --list --block-type=VORBIS_COMMENT` on one file, and the track

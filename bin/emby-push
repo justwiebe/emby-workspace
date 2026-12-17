@@ -1,32 +1,46 @@
 #!/usr/bin/env bash
 # Usage: bin/emby-push <movie|tv|music> "<folder in RIP_DIR>"
-# Uploads the folder over SMB, then on the server moves it into the library (merging into an
-# existing folder), deletes macOS junk and sets ownership/permissions Emby can read.
+#   e.g. bin/emby-push movie "Toy Story (1995)"
+#        bin/emby-push music "Artist/Album (Year)"              # one album, not the whole artist
+# Uploads the folder over SMB, then on the server moves it into the library at the same relative path (merging
+# into an existing folder), deletes macOS junk and sets ownership/permissions Emby can read.
+# Each push stages in its own folder (emby-staging/<id>/) that is removed afterwards, so pushes can run at the same
+# time as rips and as each other, and a failed push leaves nothing behind to break the next one.
 set -euo pipefail
 source "$(dirname "$0")/_config.sh"
-kind=${1:?movie|tv}; name=${2:?folder name}
+kind=${1:?movie|tv|music}; name=${2:?folder name}
+name=${name%/}
 case $kind in movie) lib=${LIB_MOVIES:-Movies};; tv) lib=${LIB_TV:-TV};; music) lib=${LIB_MUSIC:-Music};; *) echo "kind must be movie, tv or music" >&2; exit 1;; esac
 SRC="$RIP_DIR/$name"
 [[ -d $SRC ]] || { echo "No such folder: $SRC" >&2; exit 1; }
 [[ -d $SMB_MOUNT ]] || { echo "$SMB_MOUNT not mounted" >&2; exit 1; }
 
-mkdir -p "$SMB_MOUNT/emby-staging"
+id="push-$(date +%Y%m%d-%H%M%S)-$$"
+parent=$(dirname "$name"); [[ $parent == . ]] && parent=""
+stage="$SMB_MOUNT/emby-staging/$id${parent:+/$parent}"
+mkdir -p "$stage"
 echo "Uploading $name over SMB…"
 # --inplace: rsync's temp files fail on SMB mounts
-rsync -rt --inplace --progress --exclude '.DS_Store' --exclude '._*' "$SRC" "$SMB_MOUNT/emby-staging/"
+rsync -rt --inplace --progress --exclude '.DS_Store' --exclude '._*' "$SRC" "$stage/"
 
 echo "Moving into $lib on ${SERVER}…"
-ssh "$SERVER" bash -s -- $(q "$SERVER_STAGING/$name" "$LIBRARY_HOST/$lib" "$name" "$EMBY_OWNER") <<'REMOTE'
+ssh "$SERVER" bash -s -- $(q "$SERVER_STAGING/$id" "$LIBRARY_HOST/$lib" "$name" "$EMBY_OWNER") <<'REMOTE'
 set -euo pipefail
-src=$1 lib=$2 name=$3 owner=$4 dest="$2/$3"
+stagetop=$1 lib=$2 name=$3 owner=$4
+src="$stagetop/$name" dest="$lib/$name"
+[[ -d $src ]] || { echo "Upload missing on server: $src" >&2; exit 1; }
 find "$src" \( -name '._*' -o -name .DS_Store \) -delete
+mkdir -p "$(dirname "$dest")"
 if [[ -e $dest ]]; then
-  rsync -a --remove-source-files "$src/" "$dest/" && find "$src" -depth -type d -empty -delete
+  rsync -a --remove-source-files "$src/" "$dest/"
 else
   mv "$src" "$dest"
 fi
-chown -R "$owner" "$dest"
-find "$dest" -type d -exec chmod 755 {} +
+rm -rf -- "$stagetop"
+# Ownership/permissions for the pushed folder and any parent folder it created (e.g. a new artist folder)
+top=${name%%/*}
+chown -R "$owner" "$lib/$top"
+find "$lib/$top" -type d -exec chmod 755 {} +
 find "$dest" -type f -exec chmod 644 {} +
 echo "Done: $dest"; ls "$dest"
 REMOTE
